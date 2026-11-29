@@ -18,6 +18,11 @@ It started as a port of the Django `ebird_large_radius` tools.
 
 The search logic is in `assets/js/ebird.js`, result shaping in `assets/js/aggregate.js`, the tools in `assets/js/tools.js`, and the page UI in `assets/js/app.js`.
 
+## Icon and home-screen app
+
+`manifest.webmanifest` and the icons in `assets/icons/` let people add the site to their Home Screen (iPhone: Share → Add to Home Screen) and open it full screen.
+The artwork is `design/icon.svg`. After editing it, run `sh design/make-icons.sh` (macOS) to regenerate every size.
+
 ## Run locally
 
 ```bash

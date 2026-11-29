@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <title>eBird Explorer</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#175c40"/>
+      <stop offset="1" stop-color="#2e9c6b"/>
+    </linearGradient>
+  </defs>
+  <clipPath id="shape"><rect width="100" height="100" rx="22"/></clipPath>
+  <g clip-path="url(#shape)">
+    <rect width="100" height="100" fill="url(#bg)"/>
+    <g fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="1.3">
+    <circle cx="50" cy="50" r="24"/>
+    <circle cx="50" cy="50" r="34"/>
+    <circle cx="50" cy="50" r="44"/>
+  </g>
+  </g>
+  <g transform="translate(50 50) scale(0.95) translate(-50 -50)">
+  <g fill="#fff">
+    <!-- raised wing, joined to the back -->
+    <path d="M56 48 C51 35 41 25 27 21 C28 35 35 47 46 55 Z"/>
+    <!-- plump body, from tail to head -->
+    <path d="M27 75 C32 64 40 56 48 51 C55 46.5 62 44 68 45 C74.5 46 77 51.5 74 57 C70 63 61 66 53 67 C45 68 37 71 32 74.5 Z"/>
+    <!-- head -->
+    <circle cx="67" cy="44" r="9.5"/>
+    <!-- beak -->
+    <path d="M75 41.5 L86.5 45.5 L75.5 49 Z"/>
+    <!-- tail fan -->
+    <path d="M35 70.5 L20 70 L25.5 75.5 L19 82 L38 73.5 Z"/>
+  </g>
+  <circle cx="69.5" cy="42.5" r="1.9" fill="#175c40"/>
+  <circle cx="76" cy="26" r="4.6" fill="#e8a838" stroke="#fff" stroke-width="1"/>
+  </g>
+</svg>

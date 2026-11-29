@@ -35,7 +35,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/site"
           cp *.html "$RUNNER_TEMP/site/"
-          cp -R assets "$RUNNER_TEMP/site/"
+          cp -R assets manifest.webmanifest "$RUNNER_TEMP/site/"
           touch "$RUNNER_TEMP/site/.nojekyll"
 
       - uses: actions/configure-pages@v5
