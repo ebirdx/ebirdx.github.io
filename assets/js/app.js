@@ -1,7 +1,15 @@
 // Page builder for the home page and the five tools. Each HTML page sets
 // <body data-page="home"> or <body data-tool="..."> and loads this module.
 
-import { createClient, createTtlCache, HOTSPOT_CACHE_TTL_MS, TAXONOMY_CACHE_TTL_MS } from './ebird.js';
+import {
+  createClient,
+  createTtlCache,
+  fetchNearbySpeciesCodes,
+  fetchTaxonomy,
+  HOTSPOT_CACHE_TTL_MS,
+  TAXONOMY_CACHE_TTL_MS,
+} from './ebird.js';
+import { buildSpeciesIndex, normalizeName, searchSpecies } from './species-search.js';
 import { mapExportHtml, toCsv } from './aggregate.js';
 import { TOOLS, toolById } from './tools.js';
 
@@ -414,6 +422,145 @@ function rememberKey(form) {
   local.set(`${API_KEY_STORAGE}:remember`, String(remember));
   if (remember) local.set(API_KEY_STORAGE, form.elements.api_key.value.trim());
   else local.remove(API_KEY_STORAGE);
+}
+
+// ── Bird name suggestions ──
+
+/**
+ * Turns the Bird input into a combobox (WAI-ARIA 1.2 pattern) with name suggestions.
+ * loadIndex() returns the searchable species list; loadNearby() returns codes seen near the pin, or null.
+ */
+function attachSpeciesAutocomplete(input, { loadIndex, loadNearby }) {
+  const listId = `${input.id}_listbox`;
+  const list = h('ul', { class: 'combobox__list', id: listId, role: 'listbox', 'aria-label': 'Bird suggestions', hidden: true });
+  const status = h('span', { class: 'visually-hidden', role: 'status' });
+  const wrapper = h('div', { class: 'combobox' });
+  input.replaceWith(wrapper);
+  wrapper.append(input, list, status);
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', listId);
+
+  let index = null;
+  let nearby = null;
+  let rows = [];
+  let options = [];
+  let active = -1;
+  let requestId = 0;
+
+  function open() {
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+  function close() {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    active = -1;
+  }
+  function setActive(next) {
+    active = next;
+    options.forEach((option, i) => {
+      option.classList.toggle('is-active', i === active);
+      option.setAttribute('aria-selected', String(i === active));
+    });
+    if (active >= 0) {
+      input.setAttribute('aria-activedescendant', options[active].id);
+      options[active].scrollIntoView({ block: 'nearest' });
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+  function choose(row) {
+    input.value = row.comName;
+    close();
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function showMessage(text) {
+    rows = [];
+    options = [];
+    list.replaceChildren(h('li', { class: 'combobox__message', text }));
+    status.textContent = text;
+    open();
+  }
+  function render() {
+    rows = searchSpecies(index, input.value, 8, nearby);
+    if (!rows.length) {
+      showMessage('No matching birds. You can still search for exactly what you typed.');
+      return;
+    }
+    options = rows.map((row, i) => {
+      const option = h(
+        'li',
+        { class: 'combobox__option', id: `${listId}_${i}`, role: 'option', 'aria-selected': 'false' },
+        h('span', { class: 'combobox__name', text: row.comName }),
+        nearby?.has(row.speciesCode) ? h('span', { class: 'combobox__tag', text: 'Seen nearby' }) : null,
+        h('span', { class: 'combobox__sci', text: row.sciName }),
+      );
+      option.addEventListener('click', () => choose(row));
+      return option;
+    });
+    list.replaceChildren(...options);
+    active = -1;
+    status.textContent = `${rows.length} ${rows.length === 1 ? 'suggestion' : 'suggestions'}`;
+    open();
+  }
+  async function update() {
+    if (normalizeName(input.value).length < 2) {
+      close();
+      return;
+    }
+    const id = ++requestId;
+    if (!index) {
+      showMessage('Loading bird names…');
+      try {
+        index = await loadIndex();
+      } catch {
+        if (id === requestId) showMessage("Couldn't load bird names. You can still type the full name.");
+        return;
+      }
+      if (id !== requestId || document.activeElement !== input) return;
+    }
+    render();
+  }
+
+  input.addEventListener('input', update);
+  input.addEventListener('focus', () => {
+    // Start loading early so suggestions are ready by the second letter.
+    loadIndex()
+      .then((loaded) => {
+        index = loaded;
+      })
+      .catch(() => {});
+    loadNearby()
+      .then((codes) => {
+        nearby = codes;
+        if (codes && index && !list.hidden && rows.length) render();
+      })
+      .catch(() => {});
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) {
+        update();
+        return;
+      }
+      if (!options.length) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setActive(active < 0 ? (step > 0 ? 0 : options.length - 1) : (active + step + options.length) % options.length);
+    } else if (event.key === 'Enter' && !list.hidden && active >= 0) {
+      event.preventDefault();
+      choose(rows[active]);
+    } else if (event.key === 'Escape' && !list.hidden) {
+      event.preventDefault();
+      close();
+    }
+  });
+  // Keep focus in the input while tapping a suggestion, so the click lands.
+  list.addEventListener('pointerdown', (event) => event.preventDefault());
+  input.addEventListener('blur', close);
 }
 
 // ── Progress overlay ──
@@ -955,6 +1102,43 @@ function renderToolPage(tool) {
   const hotspotCache = createTtlCache(jsonStore(window.sessionStorage, 'ebirdCache:'), HOTSPOT_CACHE_TTL_MS);
   const taxonomyCache = createTtlCache(jsonStore(window.localStorage, 'ebirdTaxonomy:'), TAXONOMY_CACHE_TTL_MS);
   let controller = null;
+
+  // Bird name suggestions (species tools only). The species list needs no key;
+  // "seen nearby" ranking uses the key and the pin when both are there.
+  if (form.elements.species) {
+    let indexPromise = null;
+    const loadIndex = () =>
+      (indexPromise ??= fetchTaxonomy(createClient({ apiKey: '' }), taxonomyCache)
+        .then(buildSpeciesIndex)
+        .catch((error) => {
+          indexPromise = null;
+          throw error;
+        }));
+    const nearbyCache = createTtlCache(jsonStore(window.sessionStorage, 'ebirdNearby:'), 60 * 60 * 1000);
+    const nearbyRequests = new Map();
+    const loadNearby = async () => {
+      const apiKey = form.elements.api_key.value.trim();
+      const lat = Number.parseFloat(latInput.value);
+      const lng = Number.parseFloat(lngInput.value);
+      if (!apiKey || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      const key = `${lat.toFixed(1)}:${lng.toFixed(1)}`;
+      const cached = nearbyCache.get(key);
+      if (cached) return new Set(cached);
+      if (!nearbyRequests.has(key)) {
+        nearbyRequests.set(
+          key,
+          fetchNearbySpeciesCodes(createClient({ apiKey }), lat, lng)
+            .then((codes) => {
+              nearbyCache.set(key, [...codes]);
+              return codes;
+            })
+            .finally(() => nearbyRequests.delete(key)),
+        );
+      }
+      return nearbyRequests.get(key);
+    };
+    attachSpeciesAutocomplete(form.elements.species, { loadIndex, loadNearby });
+  }
 
   overlay.onCancel(() => controller?.abort());
   window.addEventListener('beforeunload', (event) => {

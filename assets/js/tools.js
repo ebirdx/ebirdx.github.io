@@ -103,7 +103,7 @@ const species = {
   type: 'text',
   required: true,
   placeholder: 'House Finch',
-  help: 'Common or scientific name.',
+  help: 'Start typing to see suggestions. Common or scientific name.',
 };
 
 // ── Shared result pieces ──

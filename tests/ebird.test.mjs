@@ -6,6 +6,7 @@ import {
   createClient,
   createTtlCache,
   EbirdError,
+  fetchNearbySpeciesCodes,
   haversineKm,
   hotspotSpeciesSummary,
   resolveSpeciesCode,
@@ -277,7 +278,8 @@ test('nearest species within 50 km is a single request with dist and maxResults'
 // ── Species name lookup ──
 
 const taxonomy = [
-  { speciesCode: 'houfin', comName: 'House Finch', sciName: 'Haemorhous mexicanus' },
+  { speciesCode: 'houfin', comName: 'House Finch', sciName: 'Haemorhous mexicanus', bandingCodes: ['HOFI'] },
+  { speciesCode: 'coohaw', comName: "Cooper's Hawk", sciName: 'Accipiter cooperii' },
   { speciesCode: 'amerob', comName: 'American Robin', sciName: 'Turdus migratorius' },
   { speciesCode: 'dupa1', comName: 'Duplicate Bird', sciName: 'Dupa one' },
   { speciesCode: 'dupa2', comName: 'Duplicate Bird', sciName: 'Dupa two' },
@@ -288,10 +290,47 @@ function taxonomyClient() {
   return { client: createClient({ apiKey: 'k', fetchImpl, sleep: noSleep }), calls };
 }
 
-test('species codes are accepted without a lookup', async () => {
-  const { client, calls } = taxonomyClient();
-  assert.deepEqual(await resolveSpeciesCode(client, 'HouFin'), { speciesCode: 'houfin', comName: '', sciName: '' });
-  assert.equal(calls.length, 0);
+test('species codes resolve to the bird and its names', async () => {
+  const { client } = taxonomyClient();
+  assert.deepEqual(await resolveSpeciesCode(client, 'HouFin'), {
+    speciesCode: 'houfin',
+    comName: 'House Finch',
+    sciName: 'Haemorhous mexicanus',
+  });
+});
+
+test('four-letter banding codes resolve', async () => {
+  assert.equal((await resolveSpeciesCode(taxonomyClient().client, 'HOFI')).speciesCode, 'houfin');
+});
+
+test('hyphens and apostrophes in names do not matter', async () => {
+  assert.equal((await resolveSpeciesCode(taxonomyClient().client, 'coopers hawk')).speciesCode, 'coohaw');
+});
+
+test('a code-like entry missing from the list is still searched as a code', async () => {
+  assert.equal((await resolveSpeciesCode(taxonomyClient().client, 'newsp1')).speciesCode, 'newsp1');
+});
+
+test('if the species list cannot load, codes still work', async () => {
+  const { fetchImpl } = fakeFetch(() => ({ status: 500, body: '' }));
+  const client = createClient({ apiKey: 'k', fetchImpl, sleep: noSleep, maxRetries: 0 });
+  assert.equal((await resolveSpeciesCode(client, 'houfin')).speciesCode, 'houfin');
+  await assert.rejects(resolveSpeciesCode(client, 'House Finch'), /having trouble/);
+});
+
+test('the species list is requested without a key header when there is no key', async () => {
+  const { fetchImpl, calls } = fakeFetch(() => ({ body: [] }));
+  await createClient({ apiKey: '', fetchImpl, sleep: noSleep }).get('/ref/taxonomy/ebird');
+  assert.equal(calls[0].headers['x-ebirdapitoken'], undefined);
+});
+
+test('nearby species codes come from one recent-sightings request', async () => {
+  const { fetchImpl, calls } = fakeFetch(() => ({ body: [{ speciesCode: 'amerob' }, { speciesCode: 'blujay' }, {}] }));
+  const codes = await fetchNearbySpeciesCodes(createClient({ apiKey: 'k', fetchImpl, sleep: noSleep }), 40, -74);
+  assert.deepEqual([...codes].sort(), ['amerob', 'blujay']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].params.dist, '50');
+  assert.equal(calls[0].params.back, '30');
 });
 
 test('common names resolve, ignoring case and extra spaces', async () => {

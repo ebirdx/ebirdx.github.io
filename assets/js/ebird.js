@@ -1,6 +1,8 @@
 // eBird API access and search logic, ported from django_interface/ebird_large_radius/services.py.
 // Runs in the browser (and in Node for tests): no DOM access here.
 
+import { normalizeName } from './species-search.js';
+
 export const EBIRD_BASE_URL = 'https://api.ebird.org/v2';
 export const MAX_DISC_KM = 50;
 export const HOTSPOT_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -158,7 +160,7 @@ export function createClient({
       let response;
       try {
         response = await fetchImpl(url.toString(), {
-          headers: { 'x-ebirdapitoken': apiKey },
+          headers: apiKey ? { 'x-ebirdapitoken': apiKey } : {},
           signal: requestSignal,
         });
       } catch (error) {
@@ -455,15 +457,12 @@ export async function speciesHotspotSummary(client, options, onProgress) {
 
 // ── Species name lookup ──
 
-function normalizeName(value) {
-  return String(value || '').trim().toLowerCase().split(/\s+/).filter(Boolean).join(' ');
-}
 
 export function looksLikeSpeciesCode(value) {
   return SPECIES_CODE_RE.test(value) || SPECIES_CODE_SPUH_RE.test(value);
 }
 
-/** The eBird species list (code and names only), cached for a day. */
+/** The eBird species list (codes and names only), cached for a day. No API key is needed. */
 export async function fetchTaxonomy(client, cache) {
   const cached = cache?.get('taxonomy:species:en');
   if (cached) return cached;
@@ -476,24 +475,37 @@ export async function fetchTaxonomy(client, cache) {
     speciesCode: row.speciesCode,
     comName: row.comName,
     sciName: row.sciName,
+    // Four-letter banding codes birders type, like "HOFI" for House Finch (North American birds only).
+    ...(row.bandingCodes?.length ? { bandingCodes: row.bandingCodes } : {}),
   }));
   cache?.set('taxonomy:species:en', trimmed);
   return trimmed;
 }
 
-/** Resolves an eBird code, common name or scientific name to { speciesCode, comName, sciName }. */
+/** Resolves an eBird code, banding code, common name or scientific name to { speciesCode, comName, sciName }. */
 export async function resolveSpeciesCode(client, query, cache) {
   const raw = String(query || '').trim();
   if (!raw) throw new EbirdError('Enter the name of a bird.');
-  if (looksLikeSpeciesCode(raw)) {
-    return { speciesCode: raw.toLowerCase(), comName: '', sciName: '' };
+
+  let taxonomy;
+  try {
+    taxonomy = await fetchTaxonomy(client, cache);
+  } catch (error) {
+    // Without the species list, a code-like entry can still be searched as-is.
+    if (looksLikeSpeciesCode(raw)) return { speciesCode: raw.toLowerCase(), comName: '', sciName: '' };
+    throw error;
   }
 
-  const needle = normalizeName(raw);
-  const taxonomy = await fetchTaxonomy(client, cache);
-  const matches = taxonomy.filter(
-    (row) => normalizeName(row.comName) === needle || normalizeName(row.sciName) === needle,
+  const lower = raw.toLowerCase();
+  const byCode = taxonomy.find(
+    (row) =>
+      String(row.speciesCode || '').toLowerCase() === lower ||
+      (row.bandingCodes || []).some((code) => code.toLowerCase() === lower),
   );
+  const needle = normalizeName(raw);
+  const matches = byCode
+    ? [byCode]
+    : taxonomy.filter((row) => normalizeName(row.comName) === needle || normalizeName(row.sciName) === needle);
 
   if (matches.length === 1) {
     const [row] = matches;
@@ -513,7 +525,14 @@ export async function resolveSpeciesCode(client, query, cache) {
       `"${raw}" matches more than one bird: ${options}${suffix}. Type the full name, or the scientific name.`,
     );
   }
+  if (looksLikeSpeciesCode(raw)) return { speciesCode: lower, comName: '', sciName: '' };
   throw new EbirdError(
     `Couldn't find a bird called "${raw}". Check the spelling, or try the scientific name.`,
   );
+}
+
+/** Codes of species reported within 50 km of a point in the last 30 days (one request). */
+export async function fetchNearbySpeciesCodes(client, lat, lng) {
+  const observations = await client.get('/data/obs/geo/recent', { lat, lng, dist: 50, back: 30 });
+  return new Set(observations.map((obs) => obs.speciesCode).filter(Boolean));
 }
